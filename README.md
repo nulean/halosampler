@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/latest">download</a>
+  <a href="https://github.com/nulean/halosampler/raw/main/release/halosampler-windows.zip">download</a>
   &nbsp;·&nbsp;
   <a href="#install">install</a>
   &nbsp;·&nbsp;
@@ -43,7 +43,7 @@ halosampler is a vst3 that lives on your master track in fl studio. give it a yo
 
 ## install
 
-1. grab `halosampler-windows.zip` from [releases](../../releases/latest)
+1. grab [`halosampler-windows.zip`](https://github.com/nulean/halosampler/raw/main/release/halosampler-windows.zip)
 2. close fl studio
 3. copy the `halosampler.vst3` folder into `C:\Program Files\Common Files\VST3`
 4. in fl: options › manage plugins › find installed plugins
