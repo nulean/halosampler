@@ -496,7 +496,7 @@ void SetupPanel::paint (juce::Graphics& g)
     g.setColour (col::faint);
     g.setFont (mono (11.0f));
     g.drawFittedText (SETUP_SIZE " from github, nothing gets installed system-wide.\n"
-                      "every file is checked against its published sha-256 before it's used.",
+                      "every file is checked against a known sha-256 before it's used.",
                       c.removeFromTop (32), juce::Justification::centred, 2);
 
     // progress / status above the build button
@@ -1148,7 +1148,7 @@ void SettingsPage::paint (juce::Graphics& g)
     g.drawText ("export / drag format", c.getX(), c.getY(), 300, 16, juce::Justification::centredLeft);
     g.drawText ("bpm range - pick where your genre sits (re-checks the loaded track)", c.getX(), c.getY() + 62, c.getWidth(), 16, juce::Justification::centredLeft, true);
     g.drawText ("folders", c.getX(), c.getY() + 124, 300, 16, juce::Justification::centredLeft);
-    g.drawText ("download tools - official github releases, sha-256 checked", c.getX(), c.getY() + 186, c.getWidth(), 16, juce::Justification::centredLeft, true);
+    g.drawText ("download tools - from github, sha-256 checked", c.getX(), c.getY() + 186, c.getWidth(), 16, juce::Justification::centredLeft, true);
 
     juce::StringArray parts;
     bool allOk = true;

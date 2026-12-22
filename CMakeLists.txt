@@ -12,18 +12,9 @@ else()
     FetchContent_Declare(juce
         GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
         GIT_TAG 7.0.12
-        GIT_SHALLOW TRUE)
+        GIT_SHALLOW TRUE
+        PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch-juce.cmake)
     FetchContent_MakeAvailable(juce)
-    if(APPLE)
-        # the macos 15 sdk removed CGWindowListCreateImage. juce only uses it for native window
-        # snapshots, which halosampler never takes, so stub that one call out
-        set(_f "${juce_SOURCE_DIR}/modules/juce_gui_basics/native/juce_Windowing_mac.mm")
-        file(READ "${_f}" _src)
-        string(REGEX REPLACE "= CGWindowListCreateImage \\([^;]*;" "= nullptr;" _new "${_src}")
-        if(NOT _new STREQUAL _src)
-            file(WRITE "${_f}" "${_new}")
-        endif()
-    endif()
 endif()
 
 if(WIN32)
