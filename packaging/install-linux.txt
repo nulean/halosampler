@@ -1,0 +1,9 @@
+halosampler - made by nulea
+
+1. copy the halosampler.vst3 folder into  ~/.vst3
+2. rescan plugins in your daw (reaper, bitwig, ardour...) and put halosampler on the master track
+3. first time you open it, hit build (one-time setup)
+
+needs libcurl, which almost every distro already has.
+the file called halosampler is the same thing without a daw:  chmod +x halosampler && ./halosampler
+x86-64, glibc 2.35 or newer (ubuntu 22.04+, debian 12+, fedora 36+).

@@ -6,7 +6,7 @@ class HaloProcessor : public juce::AudioProcessor
 {
 public:
     HaloProcessor();
-    ~HaloProcessor() override = default;
+    ~HaloProcessor() override { alive->store (false); }
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -37,6 +37,10 @@ public:
     std::vector<float> copyLiveAudio (double& rate) const;
 
 private:
+    // async callbacks check this first: hosts can delete us while one is still queued
+    std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>> (true);
+    void reapplyWhenLoaded (const juce::String& id, const halo::EditParams&, int triesLeft);
+
     std::vector<float> ring;
     std::atomic<int> ringWrite { 0 };
     std::atomic<double> hostRate { 44100.0 };

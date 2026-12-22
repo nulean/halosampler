@@ -1,0 +1,8 @@
+halosampler - made by nulea
+
+1. close your daw
+2. copy the halosampler.vst3 folder into  C:\Program Files\Common Files\VST3
+3. rescan plugins in your daw and put halosampler on the master track
+4. first time you open it, hit build (one-time setup)
+
+works in fl studio, ableton live, reaper, cubase, studio one, bitwig... anything that loads vst3.

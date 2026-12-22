@@ -1,6 +1,12 @@
 #include "PluginEditor.h"
 #include "BinaryData.h"
 
+#if JUCE_WINDOWS
+ #define SETUP_SIZE "about 200 mb"
+#else
+ #define SETUP_SIZE "about 130 mb"
+#endif
+
 namespace halo
 {
 juce::String u8 (const char* s) { return juce::String::fromUTF8 (s); }
@@ -186,7 +192,20 @@ void LinkBox::mouseDown (const juce::MouseEvent& e)
 }
 
 //==============================================================================
-// export what you'd hear and hand it to windows as a file drag (fl: channel rack = sampler, playlist = audio clip)
+// "fl studio", "ableton live 12", ... or "your daw" when we can't tell
+static const juce::String& hostName()
+{
+    static const juce::String name = []
+    {
+        if (juce::PluginHostType::getPluginLoadedAs() == juce::AudioProcessor::wrapperType_Standalone) return juce::String ("your daw");
+        const auto d = juce::String (juce::PluginHostType().getHostDescription()).toLowerCase();
+        if (d.contains ("fruity") || d.contains ("fl studio")) return juce::String ("fl studio");
+        return d.isEmpty() || d.contains ("unknown") ? juce::String ("your daw") : d;
+    }();
+    return name;
+}
+
+// export what you'd hear and hand it to the os as a file drag (fl: channel rack = sampler, playlist = audio clip)
 static bool startExternalDrag (Engine& engine, juce::Component* source, std::function<void (const juce::String&, bool)> onMessage,
                                std::function<void()> onDone)
 {
@@ -197,7 +216,8 @@ static bool startExternalDrag (Engine& engine, juce::Component* source, std::fun
         if (onMessage) onMessage (err, true);
         return false;
     }
-    if (onMessage) onMessage ("drop on channel rack = sampler  /  playlist = audio clip", false);
+    if (onMessage) onMessage (hostName() == "fl studio" ? "drop on channel rack = sampler  /  playlist = audio clip"
+                                                        : "drop it on a track or sampler", false);
     juce::DragAndDropContainer::performExternalDragDropOfFiles ({ file.getFullPathName() }, false, source, onDone);
     return true;
 }
@@ -356,7 +376,7 @@ void DragZone::paint (juce::Graphics& g)
     g.setFont (mono (14.0f));
     if (ready)
     {
-        g.drawText (engine.isStretching() ? "processing..." : "drag sample into fl studio", text.removeFromTop (text.getHeight() / 2 + 6), juce::Justification::centredBottom);
+        g.drawText (engine.isStretching() ? "processing..." : "drag sample into " + hostName(), text.removeFromTop (text.getHeight() / 2 + 6), juce::Justification::centredBottom);
         g.setColour (col::dim);
         g.setFont (mono (11.5f));
         g.drawText ("or click to load a different file", text.withTrimmedTop (4), juce::Justification::centredTop);
@@ -378,9 +398,6 @@ void DragZone::mouseDrag (const juce::MouseEvent& e)
     juce::Component::SafePointer<DragZone> safe (this);
     if (! startExternalDrag (engine, this, onMessage, [safe] { if (safe != nullptr) safe->started = false; }))
         started = false;
-#if ! JUCE_WINDOWS
-    started = false;
-#endif
 }
 
 void DragZone::mouseUp (const juce::MouseEvent& e)
@@ -478,7 +495,7 @@ void SetupPanel::paint (juce::Graphics& g)
 
     g.setColour (col::faint);
     g.setFont (mono (11.0f));
-    g.drawFittedText ("about 200 mb, straight from each project's official github page.\n"
+    g.drawFittedText (SETUP_SIZE " from github, nothing gets installed system-wide.\n"
                       "every file is checked against its published sha-256 before it's used.",
                       c.removeFromTop (32), juce::Justification::centred, 2);
 
@@ -1303,10 +1320,15 @@ HaloEditor::HaloEditor (HaloProcessor& p)
     refreshControls();
     startTimerHz (30);
 
-   #if ! JUCE_WINDOWS
-    // dev-only hooks for headless screenshots on linux
+   #if HALO_DEV_HOOKS
+    // headless screenshots, off in release builds
+    auto testScale = juce::SystemStats::getEnvironmentVariable ("HALO_TEST_SCALE", {});
+    if (testScale.isNotEmpty()) juce::Desktop::getInstance().setGlobalScaleFactor (testScale.getFloatValue());
     auto testFile = juce::SystemStats::getEnvironmentVariable ("HALO_TEST_FILE", {});
     if (testFile.isNotEmpty()) engine.loadLocalFile (juce::File (testFile));
+    if (juce::SystemStats::getEnvironmentVariable ("HALO_TEST_SETUP", {}).isNotEmpty()) engine.downloadTools (true);
+    auto testUrl = juce::SystemStats::getEnvironmentVariable ("HALO_TEST_URL", {});
+    if (testUrl.isNotEmpty()) engine.fetchUrl (testUrl);
     auto testPage = juce::SystemStats::getEnvironmentVariable ("HALO_TEST_PAGE", {});
     auto testSel = juce::SystemStats::getEnvironmentVariable ("HALO_TEST_SEL", {});
     juce::Timer::callAfterDelay (1500, [this, testPage, testSel]
@@ -1533,7 +1555,7 @@ void HaloEditor::paint (juce::Graphics& g)
         g.drawText ("0:00", wb.getX(), wb.getBottom() + 3, 60, 14, juce::Justification::centredLeft);
         g.drawText (fmtTime (engine.fullLengthSeconds()), wb.getRight() - 60, wb.getBottom() + 3, 60, 14, juce::Justification::centredRight);
         g.drawText (engine.hasSelection()
-                        ? "selection " + fmtTime ((engine.selEnd - engine.selStart) * engine.fullLengthSeconds(), true) + "  (drag it out to fl, dbl-click clears)"
+                        ? "selection " + fmtTime ((engine.selEnd - engine.selStart) * engine.fullLengthSeconds(), true) + "  (drag it out, dbl-click clears)"
                         : juce::String ("drag on the wave to select"),
                     wb.getX() + 60, wb.getBottom() + 3, wb.getWidth() - 120, 14, juce::Justification::centred);
 

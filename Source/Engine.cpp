@@ -31,32 +31,65 @@ static const char* kExe = "";
 static const char kPathSep = ':';
 #endif
 
-// Everything comes from the projects' own GitHub releases and is checked against
-// the SHA-256 list each project publishes next to the files.
+// Everything comes from GitHub releases over https and has to match a SHA-256 before it's used.
+// yt-dlp, deno and the windows ffmpeg are checked against the list each project publishes.
+// ffmpeg-static (mac / linux) publishes no list, so that release is pinned and its hashes live here.
+enum class Pack { raw, zip, gz };
+
 struct ToolSpec
 {
-    const char* label;
+    const char* label;       // also the name findTool() looks for
     const char* url;
-    const char* sumsUrl;
+    const char* sumsUrl;     // published checksum list, or nullptr if pinned
     const char* assetName;
-    bool isZip;
+    Pack pack;
     std::vector<const char*> zipEntries; // suffixes inside the zip to extract
+    const char* pinnedSha;
+    float weight;            // share of the progress bar
 };
 
-static const ToolSpec kTools[] = {
-    { "yt-dlp",
-      "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe",
-      "https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS",
-      "yt-dlp.exe", false, {} },
-    { "ffmpeg",
-      "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
-      "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/checksums.sha256",
-      "ffmpeg-master-latest-win64-gpl.zip", true, { "/bin/ffmpeg.exe", "/bin/ffprobe.exe" } },
-    { "deno",
-      "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip",
-      "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip.sha256sum",
-      "deno-x86_64-pc-windows-msvc.zip", true, { "deno.exe" } },
-};
+#define HALO_YTDLP "https://github.com/yt-dlp/yt-dlp/releases/latest/download/"
+#define HALO_DENO  "https://github.com/denoland/deno/releases/latest/download/"
+#define HALO_FF    "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/"
+
+#define HALO_YTDLP_TOOL(asset) { "yt-dlp", HALO_YTDLP asset, HALO_YTDLP "SHA2-256SUMS", asset, Pack::raw, {}, nullptr, 0.25f }
+#define HALO_DENO_TOOL(asset, exe) { "deno", HALO_DENO asset, HALO_DENO asset ".sha256sum", asset, Pack::zip, { exe }, nullptr, 0.35f }
+#define HALO_FF_TOOL(tool, plat, sha) { tool, HALO_FF tool "-" plat ".gz", nullptr, tool "-" plat ".gz", Pack::gz, {}, sha, 0.2f }
+
+static const std::vector<ToolSpec>& toolSpecs()
+{
+    static const std::vector<ToolSpec> specs {
+   #if JUCE_WINDOWS
+        HALO_YTDLP_TOOL ("yt-dlp.exe"),
+        { "ffmpeg",
+          "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
+          "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/checksums.sha256",
+          "ffmpeg-master-latest-win64-gpl.zip", Pack::zip, { "/bin/ffmpeg.exe", "/bin/ffprobe.exe" }, nullptr, 1.0f },
+        HALO_DENO_TOOL ("deno-x86_64-pc-windows-msvc.zip", "deno.exe"),
+   #elif JUCE_MAC && JUCE_ARM
+        HALO_YTDLP_TOOL ("yt-dlp_macos"),
+        HALO_FF_TOOL ("ffmpeg",  "darwin-arm64", "8923876afa8db5585022d7860ec7e589af192f441c56793971276d450ed3bbfa"),
+        HALO_FF_TOOL ("ffprobe", "darwin-arm64", "d986a8ec7b030899fe66a8a288ed809a3543338705a3ce178cfb85869c5d80be"),
+        HALO_DENO_TOOL ("deno-aarch64-apple-darwin.zip", "deno"),
+   #elif JUCE_MAC
+        HALO_YTDLP_TOOL ("yt-dlp_macos"),
+        HALO_FF_TOOL ("ffmpeg",  "darwin-x64", "929b375c1182d956c51f7ac25e0b2b0411fb01f6f407aa15c9758efeb4242106"),
+        HALO_FF_TOOL ("ffprobe", "darwin-x64", "d4da574d6e2e197bd259b47d69cf262df9e312af24ad960444f6d806d3d4c186"),
+        HALO_DENO_TOOL ("deno-x86_64-apple-darwin.zip", "deno"),
+   #elif JUCE_ARM
+        HALO_YTDLP_TOOL ("yt-dlp_linux_aarch64"),
+        HALO_FF_TOOL ("ffmpeg",  "linux-arm64", "754a678672298bc68156adff58aa7385a592c2b30b1d0ae8750c45c915c4bac0"),
+        HALO_FF_TOOL ("ffprobe", "linux-arm64", "2ab6aba60ee84412dff9188720703376cb4e7aaf7e0b5e43aa8249f2acae5bf8"),
+        HALO_DENO_TOOL ("deno-aarch64-unknown-linux-gnu.zip", "deno"),
+   #else
+        HALO_YTDLP_TOOL ("yt-dlp_linux"),
+        HALO_FF_TOOL ("ffmpeg",  "linux-x64", "bfe8a8fc511530457b528c48d77b5737527b504a3797a9bc4866aeca69c2dffa"),
+        HALO_FF_TOOL ("ffprobe", "linux-x64", "25d9b6ccb05e3d9de9e04e31e2506d8dd7f9f0418981965ac6df12e8d3afd067"),
+        HALO_DENO_TOOL ("deno-x86_64-unknown-linux-gnu.zip", "deno"),
+   #endif
+    };
+    return specs;
+}
 
 Engine::Engine()
 {
@@ -83,10 +116,12 @@ Engine::Engine()
     // get re-downloaded with sha-256 verification
     if (! (bool) settings.getProperty ("toolsVerifiedV11", false))
     {
+       #if JUCE_WINDOWS // v1.0 only ever existed on windows
         bool removed = false;
         for (auto n : { "yt-dlp", "ffmpeg", "ffprobe", "deno" })
             removed = binDir().getChildFile (juce::String (n) + kExe).deleteFile() || removed;
         if (removed) log ("removed unverified v1.0 tools");
+       #endif
         auto* o = settings.getDynamicObject();
         if (o == nullptr) { settings = juce::var (new juce::DynamicObject()); o = settings.getDynamicObject(); }
         o->setProperty ("toolsVerifiedV11", true);
@@ -163,7 +198,13 @@ juce::String Engine::cookieBrowserSpec() const
     switch (cookieBrowser)
     {
         case 1: return "firefox";
+       #if JUCE_WINDOWS
         case 2: return "firefox:" + juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("librewolf").getFullPathName();
+       #elif JUCE_MAC
+        case 2: return "firefox:" + juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Library/Application Support/librewolf").getFullPathName();
+       #else
+        case 2: return "firefox:" + juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile (".librewolf").getFullPathName();
+       #endif
         case 3: return "edge";
         case 4: return "brave";
         default: return {};
@@ -197,6 +238,10 @@ juce::File Engine::findTool (const juce::String& name) const
 
     juce::StringArray dirs;
     dirs.addTokens (juce::SystemStats::getEnvironmentVariable ("PATH", {}), juce::String::charToString (kPathSep), "\"");
+   #if ! JUCE_WINDOWS
+    // apps opened from the dock / launcher don't get the shell's PATH
+    dirs.addArray ({ "/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin" });
+   #endif
     for (auto& d : dirs)
     {
         if (d.trim().isEmpty() || ! juce::File::isAbsolutePath (d.trim())) continue;
@@ -263,10 +308,10 @@ bool Engine::downloadFile (const juce::String& url, const juce::File& dest, cons
     return tmp.moveFileTo (dest);
 }
 
-bool Engine::verifySha256 (const juce::File& f, const juce::String& sumsUrl, const juce::String& assetName, juce::String& err)
+bool Engine::verifySha256 (const juce::File& f, const juce::String& sumsUrl, const juce::String& pinned, const juce::String& assetName, juce::String& err)
 {
-    juce::String sums;
-    if (! fetchText (sumsUrl, sums, err)) { err = "couldn't get checksum list - " + err; return false; }
+    juce::String sums = pinned;
+    if (pinned.isEmpty() && ! fetchText (sumsUrl, sums, err)) { err = "couldn't get checksum list - " + err; return false; }
 
     auto isHex64 = [] (const juce::String& t)
     {
@@ -307,25 +352,45 @@ bool Engine::verifySha256 (const juce::File& f, const juce::String& sumsUrl, con
 
 bool Engine::installTool (int which, float p0, float p1, juce::String& err)
 {
-    const auto& t = kTools[which];
+    const auto& t = toolSpecs()[(size_t) which];
     binDir().createDirectory();
     auto dl = binDir().getChildFile (juce::String (t.assetName) + ".download");
     if (! downloadFile (t.url, dl, t.label, p0, p0 + (p1 - p0) * 0.9f, err)) { dl.deleteFile(); return false; }
 
     postStatus ("setting up - checking " + juce::String (t.label) + " checksum", p0 + (p1 - p0) * 0.92f);
-    if (! verifySha256 (dl, t.sumsUrl, t.assetName, err)) { dl.deleteFile(); return false; }
-
-    if (! t.isZip)
+    if (! verifySha256 (dl, t.sumsUrl != nullptr ? t.sumsUrl : "", t.pinnedSha != nullptr ? t.pinnedSha : "", t.assetName, err))
     {
-        auto target = binDir().getChildFile (t.assetName);
-        target.deleteFile();
-        if (! dl.moveFileTo (target)) { err = "couldn't save " + target.getFileName(); return false; }
-        return true;
+        dl.deleteFile();
+        return false;
     }
 
     postStatus ("setting up - unpacking " + juce::String (t.label), p0 + (p1 - p0) * 0.96f);
-    int extracted = 0;
+    auto writeTo = [] (juce::InputStream& in, const juce::File& target)
     {
+        target.deleteFile();
+        {
+            juce::FileOutputStream out (target);
+            if (! out.openedOk() || out.writeFromInputStream (in, -1) <= 0) return false;
+        }
+        return target.setExecutePermission (true);
+    };
+
+    bool ok = false;
+    if (t.pack == Pack::raw)
+    {
+        auto target = binDir().getChildFile (juce::String (t.label) + kExe);
+        target.deleteFile();
+        ok = dl.moveFileTo (target) && target.setExecutePermission (true);
+    }
+    else if (t.pack == Pack::gz)
+    {
+        juce::FileInputStream raw (dl);
+        juce::GZIPDecompressorInputStream gz (&raw, false, juce::GZIPDecompressorInputStream::gzipFormat);
+        ok = raw.openedOk() && writeTo (gz, binDir().getChildFile (juce::String (t.label) + kExe));
+    }
+    else
+    {
+        int extracted = 0;
         juce::ZipFile z (dl);
         for (int i = 0; i < z.getNumEntries(); ++i)
         {
@@ -336,30 +401,31 @@ bool Engine::installTool (int which, float p0, float p1, juce::String& err)
                 if (name == w || name.endsWithIgnoreCase (w.startsWith ("/") ? w : "/" + w))
                 {
                     std::unique_ptr<juce::InputStream> in (z.createStreamForEntry (i));
-                    auto target = binDir().getChildFile (w.fromLastOccurrenceOf ("/", false, false));
-                    target.deleteFile();
-                    juce::FileOutputStream out (target);
-                    if (in != nullptr && out.openedOk() && out.writeFromInputStream (*in, -1) > 0) ++extracted;
+                    if (in != nullptr && writeTo (*in, binDir().getChildFile (w.fromLastOccurrenceOf ("/", false, false)))) ++extracted;
                 }
             }
         }
+        ok = extracted == (int) t.zipEntries.size();
     }
     dl.deleteFile();
-    if (extracted < (int) t.zipEntries.size()) { err = "couldn't unpack " + juce::String (t.label); return false; }
-    return true;
+    if (! ok) err = "couldn't unpack " + juce::String (t.label);
+    return ok;
 }
 
 bool Engine::ensureTools (juce::String& err)
 {
     if (toolsReady()) return true;
-#if JUCE_WINDOWS
-    const char* names[] = { "yt-dlp", "ffmpeg", "deno" };
-    const float spans[] = { 0.0f, 0.12f, 0.75f, 1.0f };
-    for (int i = 0; i < 3; ++i)
+    const auto& specs = toolSpecs();
+    float total = 0, done = 0;
+    for (auto& t : specs) total += t.weight;
+
+    for (size_t i = 0; i < specs.size(); ++i)
     {
-        if (findTool (names[i]).existsAsFile()) continue;
-        log ("installing " + juce::String (names[i]));
-        if (! installTool (i, spans[i], spans[i + 1], err))
+        const float p0 = done / total;
+        done += specs[i].weight;
+        if (findTool (specs[i].label).existsAsFile()) continue;
+        log ("installing " + juce::String (specs[i].label));
+        if (! installTool ((int) i, p0, done / total, err))
         {
             log ("install failed: " + err);
             return false;
@@ -368,10 +434,6 @@ bool Engine::ensureTools (juce::String& err)
     if (! toolsReady()) { err = "setup failed - see settings"; return false; }
     log ("tools ready");
     return true;
-#else
-    err = "put yt-dlp, ffmpeg + deno in " + binDir().getFullPathName();
-    return false;
-#endif
 }
 
 void Engine::downloadTools (bool fresh)
@@ -452,7 +514,13 @@ int Engine::runProcess (const juce::StringArray& args, std::function<void (const
             log ("  killed (cancel/timeout)");
             return -2;
         }
-        const int n = cp.readProcessOutput (buf, sizeof (buf));
+        // posix reads block until the whole chunk is full, so small chunks keep progress live
+       #if JUCE_WINDOWS
+        const int chunk = (int) sizeof (buf);
+       #else
+        const int chunk = 128;
+       #endif
+        const int n = cp.readProcessOutput (buf, chunk);
         if (n <= 0)
         {
             if (! cp.isRunning()) break;
@@ -463,7 +531,8 @@ int Engine::runProcess (const juce::StringArray& args, std::function<void (const
         flushLines (false);
     }
     flushLines (true);
-    cp.waitForProcessToFinish (5000);
+    // the loop only ends once the process has. don't poll it again here: juce's posix
+    // version forgets the exit code (reports 0) if it's asked after the process is reaped
     const int code = (int) cp.getExitCode();
     log ("  exit code " + juce::String (code));
     return code;
@@ -699,8 +768,11 @@ void Engine::fetchUrl (const juce::String& urlIn)
         if (code != 0 || lines.isEmpty())
         {
             // show youtube's / yt-dlp's real error, shortened - no guessing
-            auto msg = lastError.replace ("[youtube]", "").trim();
-            if (msg.contains (":")) msg = msg.fromFirstOccurrenceOf (":", false, false).trim(); // drop the video id prefix
+            auto msg = lastError;
+            if (msg.startsWithChar ('[')) msg = msg.fromFirstOccurrenceOf ("]", false, false).trim(); // drop "[youtube]"
+            const auto idPrefix = msg.upToFirstOccurrenceOf (": ", false, false);
+            if (idPrefix != msg && ! idPrefix.containsChar (' ')) msg = msg.substring (idPrefix.length() + 2).trim(); // and the video id
+            msg = msg.upToFirstOccurrenceOf ("; please report", false, false);
             msg = msg.upToFirstOccurrenceOf (". Use --", false, false).upToFirstOccurrenceOf (" Use --", false, false);
             if (msg.isEmpty()) msg = "download failed (code " + juce::String (code) + ")";
             juce::String hint;

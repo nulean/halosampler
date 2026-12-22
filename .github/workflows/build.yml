@@ -1,0 +1,111 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: ubuntu-24.04 # cross-compiled with mingw
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq g++-mingw-w64-x86-64-posix ninja-build libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev libfreetype-dev libfontconfig1-dev libasound2-dev
+      - run: cmake -S . -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build
+      - name: package
+        run: |
+          mkdir -p out/halosampler
+          cp -r build/halosampler_artefacts/Release/VST3/halosampler.vst3 LICENSE out/halosampler/
+          cp packaging/install-windows.txt out/halosampler/install.txt
+          cd out && zip -qr ../halosampler-windows.zip halosampler
+      - uses: actions/upload-artifact@v4
+        with: { name: halosampler-windows, path: halosampler-windows.zip }
+
+  linux:
+    runs-on: ubuntu-22.04 # older glibc, so it runs on more distros
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build xvfb libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev libfreetype-dev libfontconfig1-dev libasound2-dev libcurl4-openssl-dev
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build
+      - name: pluginval
+        run: |
+          curl -sSLo pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Linux.zip && unzip -q pv.zip
+          xvfb-run -a ./pluginval --strictness-level 10 --validate-in-process --validate "$PWD/build/halosampler_artefacts/Release/VST3/halosampler.vst3"
+      - name: package
+        run: |
+          mkdir -p out/halosampler
+          cp -r build/halosampler_artefacts/Release/VST3/halosampler.vst3 build/halosampler_artefacts/Release/Standalone/halosampler LICENSE out/halosampler/
+          strip out/halosampler/halosampler out/halosampler/halosampler.vst3/Contents/*/*.so
+          cp packaging/install-linux.txt out/halosampler/install.txt
+          tar -C out -czf halosampler-linux.tar.gz halosampler
+      - uses: actions/upload-artifact@v4
+        with: { name: halosampler-linux, path: halosampler-linux.tar.gz }
+
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
+      - run: cmake --build build -j3
+      - name: sign (ad-hoc) and check it's universal
+        run: |
+          cd build/halosampler_artefacts/Release
+          for b in VST3/halosampler.vst3 AU/halosampler.component Standalone/halosampler.app; do
+            codesign --force --deep -s - "$b" && codesign --verify --deep "$b"
+            lipo -archs "$b/Contents/MacOS/halosampler"
+          done
+      - name: auval (what logic runs)
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R build/halosampler_artefacts/Release/AU/halosampler.component ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          sleep 3
+          auval -v aufx Halo Nule
+      - name: pluginval
+        run: |
+          curl -sSLo pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip && unzip -q pv.zip
+          pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate-in-process --validate "$PWD/build/halosampler_artefacts/Release/VST3/halosampler.vst3"
+      - name: downloaded tools run on this mac
+        run: |
+          mkdir t && cd t
+          grep -oE '"(ffmpeg|ffprobe)", +"darwin-arm64", "[0-9a-f]{64}"' ../Source/Engine.cpp | tr -d '",' | while read -r tool plat sha; do
+            curl -sSLo $tool.gz https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/$tool-$plat.gz
+            echo "$sha  $tool.gz" | shasum -a 256 -c -
+            gunzip $tool.gz && chmod +x $tool && ./$tool -version | head -1
+          done
+          test -x ffmpeg && test -x ffprobe
+          curl -sSLo yt-dlp https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos && chmod +x yt-dlp && ./yt-dlp --version
+      - name: package
+        run: |
+          mkdir -p out/halosampler
+          cd build/halosampler_artefacts/Release
+          cp -R VST3/halosampler.vst3 AU/halosampler.component Standalone/halosampler.app ../../../out/halosampler/
+          cd ../../..
+          cp LICENSE out/halosampler/ && cp packaging/install-macos.txt out/halosampler/install.txt
+          ditto -c -k --keepParent out/halosampler halosampler-macos.zip
+      - uses: actions/upload-artifact@v4
+        with: { name: halosampler-macos, path: halosampler-macos.zip }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, linux, macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "halosampler $GITHUB_REF_NAME" --notes "windows, macos and linux builds. each download has an install.txt inside."
+        env:
+          GH_TOKEN: ${{ github.token }}

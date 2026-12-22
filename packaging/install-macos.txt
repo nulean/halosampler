@@ -1,0 +1,15 @@
+halosampler - made by nulea
+
+1. close your daw
+2. copy the plugins into these folders (finder > go > go to folder):
+     halosampler.vst3       ->  ~/Library/Audio/Plug-Ins/VST3
+     halosampler.component  ->  ~/Library/Audio/Plug-Ins/Components   (logic, garageband)
+3. halosampler isn't notarized by apple (that's a paid thing), so macos blocks it at first.
+   open terminal and paste this once:
+
+   xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/halosampler.vst3 ~/Library/Audio/Plug-Ins/Components/halosampler.component
+
+4. open your daw, rescan plugins, put halosampler on the master track
+5. first time you open it, hit build (one-time setup). if macos asks about the documents folder, allow it
+
+halosampler.app is the same thing without a daw. intel + apple silicon.

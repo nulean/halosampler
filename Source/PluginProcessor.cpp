@@ -114,6 +114,21 @@ void HaloProcessor::getStateInformation (juce::MemoryBlock& dest)
     if (auto xml = t.createXml()) copyXmlToBinary (*xml, dest);
 }
 
+// the load is async, so poll until it lands and then put the saved edits back
+void HaloProcessor::reapplyWhenLoaded (const juce::String& id, const halo::EditParams& p, int triesLeft)
+{
+    juce::Timer::callAfterDelay (100, [this, id, p, triesLeft, token = alive]
+    {
+        if (! token->load()) return;
+        if (engine.hasSample() && engine.currentId == id && ! engine.isBusy())
+        {
+            if (p.trimEnd > p.trimStart) engine.setParams (p, false);
+        }
+        else if (triesLeft > 0)
+            reapplyWhenLoaded (id, p, triesLeft - 1);
+    });
+}
+
 void HaloProcessor::setStateInformation (const void* data, int size)
 {
     auto xml = getXmlFromBinary (data, size);
@@ -132,27 +147,16 @@ void HaloProcessor::setStateInformation (const void* data, int size)
     p.speed = t.hasProperty ("speed") ? (float) t["speed"] : 1.0f;
     const bool loop = t["loop"];
 
-    juce::MessageManager::callAsync ([this, id, p, loop]
+    juce::MessageManager::callAsync ([this, id, p, loop, token = alive]
     {
+        if (! token->load()) return;
         engine.looping.store (loop);
         for (auto& e : engine.library)
         {
             if (e.id == id)
             {
                 engine.loadEntry (e);
-                // re-apply edits once the load lands
-                auto attempts = std::make_shared<int> (0);
-                auto apply = std::make_shared<std::function<void()>>();
-                *apply = [this, id, p, attempts, apply]
-                {
-                    if (engine.hasSample() && engine.currentId == id && ! engine.isBusy())
-                    {
-                        if (p.trimEnd > p.trimStart) engine.setParams (p, false);
-                    }
-                    else if (++*attempts < 100)
-                        juce::Timer::callAfterDelay (100, [apply] { (*apply)(); });
-                };
-                juce::Timer::callAfterDelay (100, [apply] { (*apply)(); });
+                reapplyWhenLoaded (id, p, 100);
                 break;
             }
         }

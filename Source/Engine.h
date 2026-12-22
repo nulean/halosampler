@@ -179,7 +179,7 @@ private:
     void finishLoad (Decoded d, LibraryEntry e);
     bool downloadFile (const juce::String& url, const juce::File& dest, const juce::String& label, float p0, float p1, juce::String& err);
     bool fetchText (const juce::String& url, juce::String& out, juce::String& err);
-    bool verifySha256 (const juce::File& f, const juce::String& sumsUrl, const juce::String& assetName, juce::String& err);
+    bool verifySha256 (const juce::File& f, const juce::String& sumsUrl, const juce::String& pinned, const juce::String& assetName, juce::String& err);
     bool installTool (int which, float p0, float p1, juce::String& err);
     bool ensureTools (juce::String& err);
     int runProcess (const juce::StringArray& args, std::function<void (const juce::String&)> onLine, int timeoutMs);
